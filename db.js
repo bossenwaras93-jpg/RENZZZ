@@ -1,8 +1,10 @@
-// Penyimpanan IndexedDB. Data hanya ada di perangkat ini.
+// IndexedDB v2: ada store 'meta' (riwayat chat). Data lama tetap (migrasi aman).
 const DB={db:null,S:['tx','debts','goals'],
-open(){return new Promise((ok,no)=>{const r=indexedDB.open('renzz-ai',1);r.onupgradeneeded=()=>{this.S.forEach(s=>r.result.createObjectStore(s,{keyPath:'id'}))};r.onsuccess=()=>{this.db=r.result;ok()};r.onerror=()=>no(r.error)})},
+open(){return new Promise((ok,no)=>{const r=indexedDB.open('renzz-ai',2);r.onupgradeneeded=()=>{const d=r.result;[...this.S,'meta'].forEach(s=>{if(!d.objectStoreNames.contains(s))d.createObjectStore(s,{keyPath:'id'})})};r.onsuccess=()=>{this.db=r.result;ok()};r.onerror=()=>no(r.error)})},
 _t(s,m,f){return new Promise((ok,no)=>{const t=this.db.transaction(s,m),q=f(t.objectStore(s));t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>no(t.error)})},
 all(s){return this._t(s,'readonly',o=>o.getAll())},
 put(s,x){return this._t(s,'readwrite',o=>o.put(x))},
 del(s,id){return this._t(s,'readwrite',o=>o.delete(id))},
-clear(s){return this._t(s,'readwrite',o=>o.clear())}};
+clear(s){return this._t(s,'readwrite',o=>o.clear())},
+// Ganti semua data dalam SATU transaksi: gagal di tengah = data lama utuh.
+replaceAll(d){return new Promise((ok,no)=>{const t=this.db.transaction(this.S,'readwrite');this.S.forEach(s=>{const o=t.objectStore(s);o.clear();(d[s]||[]).forEach(x=>o.put(x))});t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error||new Error('dibatalkan'))})}};
