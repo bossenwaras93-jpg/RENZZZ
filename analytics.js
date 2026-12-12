@@ -14,11 +14,16 @@ function anData(r=AN.range){const from=$d(r-1),pf=$d(2*r-1),pt=$d(r),cur=[],prv=
   const sm=(a,y)=>a.filter(t=>t.type===y).reduce((s,t)=>s+t.amount,0);return{cur,prv,inc:sm(cur,'income'),exp:sm(cur,'expense'),sav:sm(cur,'saving'),pInc:sm(prv,'income'),pExp:sm(prv,'expense'),r}}
 function series(A){const g=AN.gran,m=new Map();for(let i=AN.range-1;i>=0;i--){const k=bkey($d(i),g);if(!m.has(k))m.set(k,{k,inc:0,exp:0})}
   A.cur.forEach(t=>{const b=m.get(bkey(t.date,g));if(!b)return;if(t.type==='income')b.inc+=t.amount;else if(t.type==='expense')b.exp+=t.amount});return[...m.values()]}
-function health(S,A,r=AN.range){if(A.inc<=0)return{why:'Belum ada pemasukan tercatat pada periode ini.'};const mInc=A.inc*30/r,rows=[],fr=(A.inc-A.exp)/A.inc;
-  rows.push(['Arus kas',cl(fr/.2,0,1)*100,`Sisa ${Math.round(fr*100)}% dari pemasukan (target ≥20%)`]);
-  const dr=S.debtMonthly/mInc;rows.push(['Beban cicilan',cl(1-dr/.35,0,1)*100,`Cicilan ${Math.round(dr*100)}% dari pemasukan bulanan (batas 35%)`]);
-  if(S.daily>0){const cv=S.bal/(S.daily*30);rows.push(['Cadangan kas',cl(cv/3,0,1)*100,`Saldo cukup ±${Math.max(0,cv).toFixed(1).replace('.',',')} bulan pengeluaran (target 3)`])}
-  return{score:Math.round(rows.reduce((a,r)=>a+r[1],0)/rows.length),rows}}
+function health(S,A,r=AN.range){if(A.inc<=0)return{why:'Belum ada pemasukan tercatat pada periode ini.'};
+  const from=$d(r-1),ex=D.tx.filter(t=>t.type==='expense'&&t.date>=from),days=Math.min(r,S.span);
+  if(S.span<14||ex.length<5)return{why:`Data belum cukup: ${S.span} hari riwayat dan ${ex.length} pengeluaran (minimal 14 hari dan 5 pengeluaran).`};
+  const rows=[],missing=[],fr=(A.inc-A.exp)/A.inc;
+  rows.push(['Arus kas',cl(fr/.2,0,1)*100,`Sisa ${Math.round(fr*100)}% dari pemasukan (target ≥20%), data ${days} hari`]);
+  if(D.debts.length){const dr=S.debtMonthly/(A.inc*30/r);rows.push(['Beban cicilan',cl(1-dr/.35,0,1)*100,`Cicilan ${Math.round(dr*100)}% dari pemasukan bulanan (batas 35%)`])}else missing.push('cicilan (belum pernah dicatat)');
+  if(S.span>=30&&S.daily>0){const cv=S.bal/(S.daily*30);rows.push(['Cadangan kas',cl(cv/3,0,1)*100,`Saldo cukup ±${Math.max(0,cv).toFixed(1).replace('.',',')} bulan pengeluaran (target 3)`])}else missing.push('cadangan kas (butuh 30 hari)');
+  if(rows.length<2)return{why:'Komponen belum cukup. Belum tersedia: '+missing.join(', ')+'.'};
+  if(missing.length)rows[0][2]+=`. Skor sebagian ${rows.length}/3; belum dinilai: ${missing.join(', ')}`;
+  return{score:Math.round(rows.reduce((a,x)=>a+x[1],0)/rows.length),rows,missing}}
 
 /* ---------- Grafik ---------- */
 function cfChart(s){if(s.length<2)return'<p class="t-mut">Periode terlalu pendek untuk tampilan ini. Pilih Harian atau periode lebih panjang.</p>';

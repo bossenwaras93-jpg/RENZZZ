@@ -16,43 +16,60 @@ const lbl=p=>`${p.type==='income'?'pemasukan':p.type==='saving'?'tabungan':p.typ
 // Pertanyaan berikutnya, atau ringkasan untuk dikonfirmasi
 function review(){
  for(const p of pend){
+  if(p.needDate)return`Tanggal berapa untuk ${p.key||p.cat}? Tulis mis. "tanggal 25".`;
   if(!p.amount)return p.raw?`Maksudnya "${p.raw}" untuk ${p.key||p.cat} itu ${rp(p.raw*1000)} atau berapa? Tulis mis. "${p.raw}rb".`:`Berapa nominal ${p.key||'transaksinya'}?`;
   if(p.type==='debt'&&!p.debtId){const act=D.debts.filter(d=>d.total>d.paid),m=act.filter(d=>p.key.includes(d.name.toLowerCase())),d=m.length===1?m[0]:act.length===1?act[0]:null;
    if(!act.length){pend=null;return'Tidak ada utang aktif tercatat, jadi tidak ada yang saya simpan. Tambahkan dulu di Lainnya > Utang.'}
    if(!d)return`Bayar ${rp(p.amount)} untuk utang yang mana? ${act.map(x=>x.name).join(', ')}`;p.debtId=d.id;p.debtName=d.name}
   if(p.type==='expense'&&p.cat==='Lainnya'&&!p.key)return`${rp(p.amount)} itu untuk apa? (mis. makan, rokok, bensin)`}
  for(const d of D.debts){const sum=pend.filter(p=>p.debtId===d.id).reduce((s,p)=>s+p.amount,0);if(sum>d.total-d.paid)return`Pembayaran ${rp(sum)} melebihi sisa utang ${d.name} (${rp(d.total-d.paid)}). Tulis nominal yang benar.`}
- const out=pend.filter(p=>p.type!=='income').reduce((s,p)=>s+p.amount,0);
- return pend.length===1?`Saya mendeteksi ${lbl(pend[0])}. Mau disimpan?`:`Saya menemukan ${pend.length} transaksi:\n${pend.map((p,i)=>`${i+1}. ${lbl(p)}`).join('\n')}\nTotal keluar: **${rp(out)}**. Simpan semua?`}
+ const sum=y=>pend.filter(p=>p.type===y).reduce((s,p)=>s+p.amount,0),out=pend.filter(p=>p.type!=='income').reduce((s,p)=>s+p.amount,0);
+ const tot=[['income','Masuk'],['expense','Pengeluaran'],['saving','Tabungan'],['debt','Bayar utang']].filter(x=>sum(x[0])).map(x=>`${x[1]} ${rp(sum(x[0]))}`).join(' · ');
+ const bal=stats(D).bal+sum('income')-out,warn=D.tx.length&&out&&bal<0?`\nPerhatian: saldo tercatat akan menjadi ${rp(bal)}.`:'';
+ return pend.length===1?`Saya mendeteksi ${lbl(pend[0])}. Mau disimpan?${warn}`:`Saya menemukan ${pend.length} transaksi:\n${pend.map((p,i)=>`${i+1}. ${lbl(p)}`).join('\n')}\n${tot}\nTotal keluar: **${rp(out)}**.${warn}\nSimpan semua?`}
+const valid=p=>Number.isSafeInteger(p.amount)&&p.amount>0&&p.amount<=1e12&&['income','expense','saving','debt'].includes(p.type)&&/^\d{4}-\d\d-\d\d$/.test(p.date)&&p.date<=today()&&!!p.cat;
 async function commit(){
  const list=pend,msg=review();if(!pend)return msg;
- if(!/(Mau disimpan|Simpan semua)\?$/.test(msg))return msg;
- pend=null;const sig=JSON.stringify(list.map(p=>[p.note,p.amount,p.date]));
- if(lastSig.s===sig&&Date.now()-lastSig.t<3000)return'Transaksi yang sama baru saja tersimpan; saya abaikan agar tidak ganda.';
- const ops=[],debts={},ids=[];
- list.forEach((p,i)=>{const id=uid();ids.push(id);let note=p.note;
-  if(p.type==='debt'){const d=debts[p.debtId]||(debts[p.debtId]={...D.debts.find(x=>x.id===p.debtId)});d.paid+=p.amount;note='Bayar utang '+d.name}
-  ops.push(['tx',{id,ts:Date.now()+i,date:p.date,amount:p.amount,type:p.type==='debt'?'expense':p.type,cat:p.cat,note,...(p.method&&{method:p.method})}])});
- Object.values(debts).forEach(d=>ops.push(['debts',d]));
- await DB.putAll(ops);lastSig={s:sig,t:Date.now()};
- const map=learned();list.forEach(p=>{if(p.fix&&p.key)map[p.key]=p.cat});
- if(list.some(p=>p.fix&&p.key))await DB.put('meta',{id:'learn',map});
- await load();if(typeof loadMeta==='function')await loadMeta();
- const ok=ids.filter(id=>D.tx.some(t=>t.id===id)).length;lastTx=list[list.length-1];
- return ok===ids.length?`Berhasil disimpan ${ok} transaksi:\n${list.map(p=>'- '+lbl(p)).join('\n')}\nSaldo sekarang ${rp(stats(D).bal)}.`:`Hanya ${ok} dari ${ids.length} transaksi yang terverifikasi. Cek menu Transaksi.`}
+ if(!/(Mau disimpan|Simpan semua)\?/.test(msg))return msg;
+ if(!list.every(valid))return'Ada data yang tidak valid (nominal, kategori, atau tanggal). Belum ada yang disimpan.';
+ const sig=JSON.stringify(list.map(p=>[p.note,p.amount,p.date]));
+ if(lastSig.s===sig&&Date.now()-lastSig.t<3000){pend=null;return'Transaksi yang sama baru saja tersimpan; saya abaikan agar tidak ganda.'}
+ list.forEach(p=>p.id=p.id||uid()); // id tetap: percobaan ulang tidak menggandakan
+ const fail='Gagal menyimpan ke database. Daftarnya masih ada, ketik "simpan" untuk coba lagi.';
+ try{const have=new Set((await DB.all('tx')).map(t=>t.id)),ops=[],debts={},fresh=await DB.all('debts');
+  list.filter(p=>!have.has(p.id)).forEach((p,i)=>{let note=p.note;
+   if(p.type==='debt'){const d=debts[p.debtId]||(debts[p.debtId]={...fresh.find(x=>x.id===p.debtId)});if(!d.id||d.paid+p.amount>d.total)throw new Error('utang berubah');d.paid+=p.amount;note='Bayar utang '+d.name}
+   ops.push(['tx',{id:p.id,ts:Date.now()+i,date:p.date,amount:p.amount,type:p.type==='debt'?'expense':p.type,cat:p.cat,note,...(p.method&&{method:p.method})}])});
+  Object.values(debts).forEach(d=>ops.push(['debts',d]));
+  if(ops.length)await DB.putAll(ops);
+  await load();
+ }catch(e){console.error(e);return fail}
+ if(!list.every(p=>D.tx.some(t=>t.id===p.id)))return fail;
+ pend=null;lastSig={s:sig,t:Date.now()};lastTx=list[list.length-1];
+ const add=list.filter(p=>p.learn);
+ if(add.length)try{const map={...learned()};add.forEach(p=>map[p.learn]=p.cat);await DB.put('meta',{id:'learn',map});if(typeof loadMeta==='function')await loadMeta()}catch(e){console.error(e)}
+ return`Berhasil disimpan ${list.length} transaksi:\n${list.map(p=>'- '+lbl(p)).join('\n')}\nSaldo sekarang ${rp(stats(D).bal)}.${list.q?'\n\n'+(answer2(list.q,list.q)||answer(list.q,D)):''}`}
 // Jawaban lanjutan atau koreksi atas transaksi yang menunggu
 function amend(n){
  const c=NLU.catOf(n,learned()),a=NLU.moneys(n).filter(x=>!x.amb),words=n.split(' ').length;
+ if(/^(yang |transaksi )?(itu|tadi) (salah|hapus)$/.test(n)&&pend.length===1){pend.splice(0);return true}
+ const ORD={pertama:0,kesatu:0,kedua:1,ketiga:2,keempat:3,terakhir:pend.length-1},om=n.match(/\b(pertama|kesatu|kedua|ketiga|keempat|terakhir)\b/),at=om?pend[ORD[om[1]]]:null;
+ if(om&&!at)return false;
+ n=n.replace(/\b([a-z]{4,})nya\b/g,'$1');
+ const del=/\b(hapus|buang|coret)\b/.test(n);
  const fix=n.match(/bukan (.+?)[, ]+(?:itu |tapi |melainkan )(.+)/);
  const named=p=>p.key&&p.key.split(' ').some(w=>w.length>2&&n.split(/\W+/).includes(w));
  if(fix){const p=pend.find(x=>x.key.includes(fix[1].trim())||x.cat===NLU.catOf(fix[1]))||(pend.length===1&&pend[0]),nc=NLU.catOf(fix[2],learned());if(!p)return false;const k=NLU.keyword(fix[2]);Object.assign(p,{cat:nc||'Lainnya',key:k,note:k+' '+rp(p.amount||0)});return true}
- if(/^(hapus|buang|coret)\b/.test(n)){const i=pend.findIndex(named);if(i<0)return false;pend.splice(i,1);return true}
+ if(del){const t=at||pend.find(named)||(pend.length===1&&/\b(itu|tadi)\b/.test(n)?pend[0]:null);if(!t)return false;pend.splice(pend.indexOf(t),1);return true}
+ // kalimat transaksi baru ditambahkan, bukan menimpa yang menunggu
+ if(a.length&&!at&&/\b(beli|bayar|jajan|gaji|gajian|nabung|terima)\b/.test(n)&&!/ternyata|maksudnya|salah|koreksi|ganti|harusnya/.test(n)&&pend.every(p=>p.amount)){const more=NLU.parse(n,learned()).items.filter(p=>!BLOCK[p.type]);if(more.length){pend.push(...more);return true}}
  const need=pend.find(p=>!p.amount)||pend.find(p=>p.type==='debt'&&!p.debtId)||pend.find(p=>p.type==='expense'&&p.cat==='Lainnya'&&!p.key);
- const p=pend.find(named)||need||(pend.length===1?pend[0]:null);if(!p)return false;
+ const p=at||pend.find(named)||need||(pend.length===1?pend[0]:null);if(!p)return false;
+ if(p.needDate){const d=NLU.dateOf(n);if(!d)return false;p.date=d;p.needDate=false;return true}
  if(p.type==='debt'&&!p.debtId){const d=D.debts.find(x=>n.includes(x.name.toLowerCase()));if(d){p.debtId=d.id;p.debtName=d.name;return true}}
  const marked=/ternyata|maksudnya|salah|koreksi|ganti|jadi|harusnya/.test(n);
  if(a.length===1&&(marked||words<=4)){p.amount=a[0].n;if(c)p.cat=c;return true}
- if(!a.length&&words<=3&&(c||need===p&&p.amount)){p.cat=c||'Lainnya';p.key=NLU.keyword(n);p.note=p.key+' '+rp(p.amount||0);p.fix=!c||marked;return true}
+ if(!a.length&&words<=3&&(c||need===p&&p.amount)){if(c&&p.cat==='Lainnya'&&/^[a-z]{4,}$/.test(p.key)){p.cat=c;p.learn=p.key;return true}p.cat=c||'Lainnya';p.key=NLU.keyword(n);p.note=p.key+' '+rp(p.amount||0);return true}
  return false}
 const norm=s=>s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();
 
@@ -94,8 +111,14 @@ async function converse(q,n){
  const yes=/^(ya|iya|y|ok|oke|simpan|betul|benar|lanjut|sip|gas)( (ya|aja|dong|simpan|semua|deh|betul|benar))*$/.test(m),no=/^(batal|batalkan|tidak|jangan|cancel)( (jadi|usah|disimpan|semua|aja|deh|dulu))*$/.test(m);
  const isQ=/\?|\b(berapa|kenapa|apakah|kapan|bagaimana|gimana|cukup|aman|mampu)\b/.test(t),base=(pend&&pend[0])||lastTx;
  if(base&&base.amount&&!NLU.moneys(t).length&&/(setiap|tiap) hari|sebulan|per bulan/.test(m)&&/kalau|jika|berapa/.test(m))return`Jika ${lbl(base)} terjadi setiap hari: ${rp(base.amount)} x 30 = ${rp(base.amount*30)} per bulan (simulasi 30 hari, bukan data tercatat).`;
+ if(/\bsemua(nya)? (hapus|batal)|^(hapus|batalkan) semua/.test(m)&&pend){pend=null;return'Dibatalkan, tidak ada yang disimpan.'}
+ const forget=m.match(/^lupakan (\w+)/);if(forget){const map={...learned()};if(!map[forget[1]])return'Tidak ada preferensi untuk kata itu.';delete map[forget[1]];await DB.put('meta',{id:'learn',map});if(typeof loadMeta==='function')await loadMeta();return`Preferensi untuk "${forget[1]}" sudah dihapus. Transaksi lama tidak diubah.`}
+ if(/^(lihat )?kamus( saya)?$/.test(m)){const e=Object.entries(learned());return e.length?e.map(([k,v])=>`- ${k} → ${v}`).join('\n')+'\nHapus dengan "lupakan <kata>".':'Belum ada preferensi kata tersimpan.'}
  if(no){const had=pend;pend=null;return had?'Dibatalkan, tidak ada yang disimpan.':'Tidak ada yang sedang menunggu konfirmasi.'}
  if(yes)return pend?commit():'Tidak ada transaksi yang menunggu konfirmasi.';
+ const QR=/\?|\b(berapa|kenapa|apakah|kapan|bagaimana|gimana|cukup|aman|mampu)\b/;
+ if(!pend&&isQ){const part=q.split(/,(?!\d)|\.(?!\d)/),ask=part.filter(x=>QR.test(NLU.normalize(x))),rest=part.filter(x=>!ask.includes(x)).join(', ');
+  if(ask.length&&/\b(beli|bayar|gaji|gajian|dapat|terima|nabung)\b/.test(NLU.normalize(rest))){const g=NLU.parse(rest,learned()).items.filter(p=>!BLOCK[p.type]);if(g.length){pend=g;pend.q=NLU.normalize(ask.join(' '));return review()+'\nPertanyaanmu saya jawab setelah disimpan.'}}}
  if(pend&&!isQ){if(amend(t)){if(!pend.length){pend=null;return'Dibatalkan, tidak ada yang disimpan.'}return'Saya perbarui. '+review()}
   return`Masih ada yang menunggu konfirmasi. ${review()}\nJawab "batal" untuk membatalkan.`}
  if(/^(bantu|help|menu|bisa apa)/.test(m))return HELP;
@@ -110,8 +133,8 @@ async function converse(q,n){
  return answer2(t,t)||answer(t,D)}
 
 /* ---------- Penyimpanan riwayat chat (IndexedDB, store meta) ---------- */
-const saveChat=()=>DB.put('meta',{id:'chat',msgs:chat.slice(-60)}).catch(()=>{});
-function initChat(){const m=META.find(x=>x.id==='chat');if(m&&Array.isArray(m.msgs)&&m.msgs.length)chat=m.msgs}
+const saveChat=()=>DB.put('meta',{id:'chat',msgs:chat.slice(-60),pend,pq:pend&&pend.q}).catch(()=>{});
+function initChat(){const m=META.find(x=>x.id==='chat');if(m&&Array.isArray(m.msgs)&&m.msgs.length)chat=m.msgs;if(m&&Array.isArray(m.pend)){pend=m.pend;pend.q=m.pq}}
 function resetChat(silent){chat=[{a:1,t:GREET}];pend=null;lastTx=null;if(!silent)saveChat();else DB.del('meta','chat').catch(()=>{})}
 
 /* ---------- Tampilan ---------- */
