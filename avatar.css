@@ -1,0 +1,7 @@
+#avatar-slot{position:sticky;top:0;z-index:15;background:var(--bg);padding-bottom:var(--sp2)}
+.av3d{display:flex;flex-direction:column;align-items:center;gap:var(--sp2)}
+.av3d-view{width:100%;height:30vh;height:30dvh;border:1px solid var(--ln);border-radius:20px;overflow:hidden;background:var(--s1)}
+.av3d-view[hidden]{display:none}
+.av3d-view canvas{display:block;width:100%;height:100%}
+.av3d-msg{font-size:var(--fs-sm);color:var(--mut);text-align:center}
+.ai:has(#qi:focus) .av3d-view{height:18vh;height:18dvh}

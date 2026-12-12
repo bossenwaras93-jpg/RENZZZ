@@ -177,12 +177,13 @@ const welcome=()=>chat.length<=1;
 function chatHtml(){return chat.map(msgHtml).join('')+(welcome()?`<div class="sugg stag">${QUICK.slice(0,5).map(q=>`<button data-a="ask" data-q="${esc(q)}">${I('ai')}<span>${esc(q)}</span></button>`).join('')}</div>`:'')}
 const actionsHtml=()=>cfm?`<div class="chips" style="margin-bottom:8px"><button class="chip on" data-a="ask" data-q="ya">Ya, hapus</button><button class="chip" data-a="ask" data-q="batal">Batal</button></div>`:pend?`<div class="chips" id="pact" style="margin-bottom:8px"><button class="chip on" data-a="ask" data-q="ya">${I('check','sm')}Ya, simpan</button><button class="chip" data-a="ask" data-q="batal">Batal</button></div>`:'';
 views.ai=()=>`<div class="ai"><header class="page-h" style="margin-bottom:12px"><div class="ttl"><div class="t-cap">Asisten keuangan lokal</div><h1>RENZZ AI</h1></div><span class="pill warn offline-pill">${I('wifi-off','sm')}Offline</span><button class="ib" data-a="newChat" aria-label="Percakapan baru">${I('refresh')}</button></header>
+<div id="avatar-slot"></div>
 <div class="msgs" id="ch" role="log" aria-live="polite">${chatHtml()}</div>
 <div class="dock"><div id="pa">${actionsHtml()}</div>${welcome()?'':`<div class="chips" aria-label="Pertanyaan cepat">${QUICK.map(q=>`<button class="chip" data-a="ask" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}<form class="cmp" id="cf" autocomplete="off"><textarea id="qi" rows="1" maxlength="400" placeholder="Tanya atau catat transaksi…" aria-label="Pesan"></textarea><button class="send" type="submit" aria-label="Kirim" id="sb" disabled>${I('send')}</button></form></div></div>`;
 inits.ai=anim=>{const i=$('#qi'),f=$('#cf'),b=$('#sb');if(!i)return;
   const fit=()=>{i.style.height='auto';i.style.height=Math.min(120,i.scrollHeight)+'px';b.disabled=!i.value.trim()||busy};
   i.oninput=fit;i.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();f.requestSubmit()}};
-  f.onsubmit=e=>{e.preventDefault();ask()};bottom(true)};
+  f.onsubmit=e=>{e.preventDefault();ask()};if(typeof Avatar!=='undefined')Avatar.mount($('#avatar-slot'));bottom(true)};
 const bottom=instant=>{const go=()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:instant||RM()?'auto':'smooth'});requestAnimationFrame(go)};
 ACT.ask=d=>ask(d.q);
 ACT.newChat=async()=>{if(chat.length>1&&!(await confirmBox('Percakapan baru?','Riwayat chat saat ini akan dihapus. Data keuanganmu tidak terpengaruh.','Mulai baru')))return;resetChat();render(true)};
