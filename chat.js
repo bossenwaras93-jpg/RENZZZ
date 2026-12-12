@@ -1,6 +1,6 @@
 // RENZZ AI — asisten keuangan LOKAL (aturan + kata kunci, bukan LLM).
 // Semua jawaban dihitung dari data yang tersimpan (D). Jika data tidak ada, asisten berkata jujur, tidak mengarang.
-let pend=null,lastTx=null,busy=false,chat=[{a:1,t:'Halo, saya asisten lokal RENZZ AI. Jawaban saya **dihitung dari data di HP ini**. Tanya saja, atau catat transaksi lewat chat.'}];
+let pend=null,lastTx=null,lastSig={},busy=false,chat=[{a:1,t:'Halo, saya asisten lokal RENZZ AI. Jawaban saya **dihitung dari data di HP ini**. Tanya saja, atau catat transaksi lewat chat.'}];
 const GREET=chat[0].t;
 const HELP='Saya bisa:\n- **Mencatat** ("beli rokok 12 ribu", "gaji 1,5 juta", "nabung 200 ribu"). Setiap catatan saya konfirmasi dulu.\n- **Menjawab** soal saldo, pengeluaran bulan ini, kategori terbesar, kondisi keuangan, kemampuan menabung, dan cara berhemat.\n- **Menghitung** prediksi saldo dan simulasi menabung.\n\nSaya mesin lokal berbasis aturan, bukan LLM.';
 const QUICK=['Berapa pengeluaran saya bulan ini?','Kategori apa yang paling banyak menghabiskan uang?','Apakah kondisi keuangan saya sehat?','Berapa uang yang bisa saya tabung?','Bagaimana cara mengurangi pengeluaran?','Cukup sampai akhir bulan?','Prediksi 7 hari'];
@@ -8,16 +8,52 @@ const QUICK=['Berapa pengeluaran saya bulan ini?','Kategori apa yang paling bany
 /* ---------- Parser & percakapan (logika lama dipertahankan) ---------- */
 function pick(q){const r=[];for(const m of q.toLowerCase().matchAll(/(\d{1,3}(?:\.\d{3})+|\d+(?:,\d+)?)\s*(juta|jt|ribu|rb|k)?\b/g)){const s=m[1];let n=s.includes('.')?+s.replace(/\./g,''):parseFloat(s.replace(',','.'));if(m[2]==='juta'||m[2]==='jt')n*=1e6;else if(m[2])n*=1e3;n=Math.round(n);if(n>0)r.push({n,u:!!m[2]})}
 const w=r.filter(x=>x.u);return w.length?w[0].n:r.length?r[r.length-1].n:null}
-function catOf(t){for(const k in CATS)if(CATS[k].some(w=>t.includes(w)))return k;return null}
-function parseTx(text){const t=text.toLowerCase(),a=pick(text);if(!a||a>1e12)return null;
-let date=today();if(/kemarin/.test(t))date=new Date(Date.now()-864e5-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
-if(/transfer|pindah/.test(t))return{unsupported:'Transfer antar dompet belum tersedia di versi ini, jadi tidak saya catat agar saldo tidak salah.'};
-if(/bayar\s+(utang|hutang|cicilan)/.test(t))return{unsupported:'Pembayaran utang dicatat lewat tombol Bayar di Lainnya > Utang agar sisa utang ikut berkurang.'};
-let type='expense',cat=catOf(t)||'Lainnya';
-if((/\b(gaji|gajian|bonus|honor|komisi|pendapatan|untung)\b|uang masuk|terima/.test(t))&&!/\b(beli|belanja|bayar)\b/.test(t)){type='income';cat='Pendapatan'}
-else if(/nabung|menabung|tabung/.test(t)){type='saving';cat='Tabungan'}
-return{amount:a,type,cat,date,note:text.trim()}}
-const lbl=p=>`${p.type==='income'?'pemasukan':p.type==='saving'?'tabungan':'pengeluaran'} ${p.cat.toLowerCase()} ${rp(p.amount)}${p.date!==today()?' ('+p.date+')':''}`;
+const learned=()=>(META.find(x=>x.id==='learn')||{}).map||{};
+const BLOCK={loan:'Pinjaman/utang baru dicatat lewat Lainnya > Utang',transfer:'Transfer antar dompet belum tersedia'};
+// Dipakai form catat cepat (satu transaksi saja)
+function parseTx(text){const{items}=NLU.parse(text,learned());if(!items.length)return null;if(items.length>1)return{unsupported:'Ada beberapa transaksi. Catat lewat tab RENZZ AI.'};const p=items[0];if(p.type==='debt')return{unsupported:'Bayar utang lewat Lainnya > Utang atau lewat chat.'};if(BLOCK[p.type])return{unsupported:BLOCK[p.type]+'.'};if(!p.amount)return{unsupported:'Nominal ambigu, tulis mis. "12rb".'};return{amount:p.amount,type:p.type,cat:p.cat,date:p.date,note:text.trim()}}
+const lbl=p=>`${p.type==='income'?'pemasukan':p.type==='saving'?'tabungan':p.type==='debt'?'bayar utang':'pengeluaran'} ${(p.debtName||p.cat).toLowerCase()}${p.key&&p.type==='expense'&&!p.key.includes(p.cat.toLowerCase())?' ('+p.key+')':''} ${p.amount?rp(p.amount):'(nominal?)'}${p.date!==today()?' ['+p.date+']':''}`;
+// Pertanyaan berikutnya, atau ringkasan untuk dikonfirmasi
+function review(){
+ for(const p of pend){
+  if(!p.amount)return p.raw?`Maksudnya "${p.raw}" untuk ${p.key||p.cat} itu ${rp(p.raw*1000)} atau berapa? Tulis mis. "${p.raw}rb".`:`Berapa nominal ${p.key||'transaksinya'}?`;
+  if(p.type==='debt'&&!p.debtId){const act=D.debts.filter(d=>d.total>d.paid),m=act.filter(d=>p.key.includes(d.name.toLowerCase())),d=m.length===1?m[0]:act.length===1?act[0]:null;
+   if(!act.length){pend=null;return'Tidak ada utang aktif tercatat, jadi tidak ada yang saya simpan. Tambahkan dulu di Lainnya > Utang.'}
+   if(!d)return`Bayar ${rp(p.amount)} untuk utang yang mana? ${act.map(x=>x.name).join(', ')}`;p.debtId=d.id;p.debtName=d.name}
+  if(p.type==='expense'&&p.cat==='Lainnya'&&!p.key)return`${rp(p.amount)} itu untuk apa? (mis. makan, rokok, bensin)`}
+ for(const d of D.debts){const sum=pend.filter(p=>p.debtId===d.id).reduce((s,p)=>s+p.amount,0);if(sum>d.total-d.paid)return`Pembayaran ${rp(sum)} melebihi sisa utang ${d.name} (${rp(d.total-d.paid)}). Tulis nominal yang benar.`}
+ const out=pend.filter(p=>p.type!=='income').reduce((s,p)=>s+p.amount,0);
+ return pend.length===1?`Saya mendeteksi ${lbl(pend[0])}. Mau disimpan?`:`Saya menemukan ${pend.length} transaksi:\n${pend.map((p,i)=>`${i+1}. ${lbl(p)}`).join('\n')}\nTotal keluar: **${rp(out)}**. Simpan semua?`}
+async function commit(){
+ const list=pend,msg=review();if(!pend)return msg;
+ if(!/(Mau disimpan|Simpan semua)\?$/.test(msg))return msg;
+ pend=null;const sig=JSON.stringify(list.map(p=>[p.note,p.amount,p.date]));
+ if(lastSig.s===sig&&Date.now()-lastSig.t<3000)return'Transaksi yang sama baru saja tersimpan; saya abaikan agar tidak ganda.';
+ const ops=[],debts={},ids=[];
+ list.forEach((p,i)=>{const id=uid();ids.push(id);let note=p.note;
+  if(p.type==='debt'){const d=debts[p.debtId]||(debts[p.debtId]={...D.debts.find(x=>x.id===p.debtId)});d.paid+=p.amount;note='Bayar utang '+d.name}
+  ops.push(['tx',{id,ts:Date.now()+i,date:p.date,amount:p.amount,type:p.type==='debt'?'expense':p.type,cat:p.cat,note,...(p.method&&{method:p.method})}])});
+ Object.values(debts).forEach(d=>ops.push(['debts',d]));
+ await DB.putAll(ops);lastSig={s:sig,t:Date.now()};
+ const map=learned();list.forEach(p=>{if(p.fix&&p.key)map[p.key]=p.cat});
+ if(list.some(p=>p.fix&&p.key))await DB.put('meta',{id:'learn',map});
+ await load();if(typeof loadMeta==='function')await loadMeta();
+ const ok=ids.filter(id=>D.tx.some(t=>t.id===id)).length;lastTx=list[list.length-1];
+ return ok===ids.length?`Berhasil disimpan ${ok} transaksi:\n${list.map(p=>'- '+lbl(p)).join('\n')}\nSaldo sekarang ${rp(stats(D).bal)}.`:`Hanya ${ok} dari ${ids.length} transaksi yang terverifikasi. Cek menu Transaksi.`}
+// Jawaban lanjutan atau koreksi atas transaksi yang menunggu
+function amend(n){
+ const c=NLU.catOf(n,learned()),a=NLU.moneys(n).filter(x=>!x.amb),words=n.split(' ').length;
+ const fix=n.match(/bukan (.+?)[, ]+(?:itu |tapi |melainkan )(.+)/);
+ const named=p=>p.key&&p.key.split(' ').some(w=>w.length>2&&n.split(/\W+/).includes(w));
+ if(fix){const p=pend.find(x=>x.key.includes(fix[1].trim())||x.cat===NLU.catOf(fix[1]))||(pend.length===1&&pend[0]),nc=NLU.catOf(fix[2],learned());if(!p)return false;const k=NLU.keyword(fix[2]);Object.assign(p,{cat:nc||'Lainnya',key:k,note:k+' '+rp(p.amount||0)});return true}
+ if(/^(hapus|buang|coret)\b/.test(n)){const i=pend.findIndex(named);if(i<0)return false;pend.splice(i,1);return true}
+ const need=pend.find(p=>!p.amount)||pend.find(p=>p.type==='debt'&&!p.debtId)||pend.find(p=>p.type==='expense'&&p.cat==='Lainnya'&&!p.key);
+ const p=pend.find(named)||need||(pend.length===1?pend[0]:null);if(!p)return false;
+ if(p.type==='debt'&&!p.debtId){const d=D.debts.find(x=>n.includes(x.name.toLowerCase()));if(d){p.debtId=d.id;p.debtName=d.name;return true}}
+ const marked=/ternyata|maksudnya|salah|koreksi|ganti|jadi|harusnya/.test(n);
+ if(a.length===1&&(marked||words<=4)){p.amount=a[0].n;if(c)p.cat=c;return true}
+ if(!a.length&&words<=3&&(c||need===p&&p.amount)){p.cat=c||'Lainnya';p.key=NLU.keyword(n);p.note=p.key+' '+rp(p.amount||0);p.fix=!c||marked;return true}
+ return false}
 const norm=s=>s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();
 
 /* ---------- Intent tambahan: semua dihitung dari data nyata ---------- */
@@ -37,7 +73,7 @@ function answer2(q,t){
   if(/sehat|kondisi keuangan|kesehatan keuangan|skor|keuangan saya (aman|bagus|baik)/.test(t)){
     const A=anData(30),H=health(S,A,30);if(H.score===undefined)return`Skor kesehatan keuangan belum bisa dihitung. ${H.why}`;
     return`Skor kesehatan keuangan 30 hari terakhir: **${H.score}/100** (${H.score>=75?'sehat':H.score>=50?'cukup':'perlu perhatian'}).\n${H.rows.map(r=>`- **${r[0]}** ${Math.round(r[1])}/100: ${r[2]}`).join('\n')}\n\nSkor adalah rata-rata komponen di atas, bukan nasihat keuangan profesional.`}
-  if(/(bisa|mampu|sanggup).*(tabung|menabung|nabung)|berapa.*(tabung|menabung)|(tabung|menabung).*berapa/.test(t)&&!(pick(q)&&amounts(q).length>1)){
+  if(/(bisa|mampu|sanggup).*(tabung|menabung|nabung)|berapa.*(tabung|menabung)|(tabung|menabung).*berapa/.test(t)&&!(amounts(q).length>1)){
     const A=anData(30);if(A.inc<=0)return'Belum ada pemasukan tercatat dalam 30 hari terakhir, jadi saya belum bisa menghitung kemampuan menabung. Catat pemasukan dulu.';
     const left=A.inc-A.exp,g20=Math.round(A.inc*.2);
     let s=`30 hari terakhir: pemasukan **${rp(A.inc)}**, pengeluaran **${rp(A.exp)}**, sisa **${rp(left)}**.`;
@@ -54,19 +90,24 @@ function answer2(q,t){
   return null}
 
 async function converse(q,n){
-const yes=/^(ya|iya|y|ok|oke|simpan|betul|benar|lanjut|sip)\b/.test(n),no=/^(batal|batalkan|tidak|nggak|gak|ga|jangan|cancel|enggak)\b/.test(n),isQ=/\?|berapa|kenapa|apakah|kapan|bagaimana|gimana|cukup|aman/.test(q.toLowerCase()),base=pend||lastTx;
-if(base&&!pick(q)&&/(setiap|tiap) hari|sebulan|per bulan/.test(n)&&/kalau|jika|berapa/.test(n))return`Jika ${lbl(base)} terjadi setiap hari: ${rp(base.amount)} x 30 = ${rp(base.amount*30)} per bulan (simulasi dengan asumsi 30 hari, bukan data tercatat).`;
-if(pend){
- if(yes){const p=pend;pend=null;const l=D.tx[0];if(l&&l.note===p.note&&l.amount===p.amount&&Date.now()-l.ts<3000)return'Transaksi yang sama baru saja tersimpan; saya abaikan agar tidak ganda.';
-  await DB.put('tx',{id:uid(),ts:Date.now(),date:p.date,amount:p.amount,type:p.type,cat:p.cat,note:p.note});lastTx=p;await load();return`Berhasil disimpan: ${lbl(p)}. Saldo dan laporan sudah diperbarui.`}
- if(no){pend=null;return'Dibatalkan, tidak ada yang disimpan.'}
- if(!isQ){const c=catOf(n),a=pick(q),short=n.split(' ').length<=4;
-  if(/ternyata|maksudnya|salah|koreksi|ganti|bukan/.test(n)||(a&&short)||(c&&short)){if(a)pend.amount=a;if(c)pend.cat=c;return`Saya perbarui: ${lbl(pend)}. Simpan?`}
-  return`Masih menunggu konfirmasi: ${lbl(pend)}. Jawab "ya" untuk simpan, "batal" untuk batalkan, atau koreksi (mis. "ternyata 15 ribu").`}}
-if(/^(bantu|help|menu|bisa apa)/.test(n))return HELP;
-const p=parseTx(q);
-if(p&&!isQ){if(p.unsupported)return p.unsupported;pend=p;return p.cat==='Lainnya'&&p.type==='expense'?`Saya menemukan nominal ${rp(p.amount)}. Dicatat sebagai apa? (mis. makanan, rokok, bensin)`:`Saya mendeteksi ${lbl(p)}. Mau disimpan?`}
-return answer2(q,q.toLowerCase())||answer(q,D)}
+ const t=NLU.normalize(q),m=norm(t);
+ const yes=/^(ya|iya|y|ok|oke|simpan|betul|benar|lanjut|sip|gas)( (ya|aja|dong|simpan|semua|deh|betul|benar))*$/.test(m),no=/^(batal|batalkan|tidak|jangan|cancel)( (jadi|usah|disimpan|semua|aja|deh|dulu))*$/.test(m);
+ const isQ=/\?|\b(berapa|kenapa|apakah|kapan|bagaimana|gimana|cukup|aman|mampu)\b/.test(t),base=(pend&&pend[0])||lastTx;
+ if(base&&base.amount&&!NLU.moneys(t).length&&/(setiap|tiap) hari|sebulan|per bulan/.test(m)&&/kalau|jika|berapa/.test(m))return`Jika ${lbl(base)} terjadi setiap hari: ${rp(base.amount)} x 30 = ${rp(base.amount*30)} per bulan (simulasi 30 hari, bukan data tercatat).`;
+ if(no){const had=pend;pend=null;return had?'Dibatalkan, tidak ada yang disimpan.':'Tidak ada yang sedang menunggu konfirmasi.'}
+ if(yes)return pend?commit():'Tidak ada transaksi yang menunggu konfirmasi.';
+ if(pend&&!isQ){if(amend(t)){if(!pend.length){pend=null;return'Dibatalkan, tidak ada yang disimpan.'}return'Saya perbarui. '+review()}
+  return`Masih ada yang menunggu konfirmasi. ${review()}\nJawab "batal" untuk membatalkan.`}
+ if(/^(bantu|help|menu|bisa apa)/.test(m))return HELP;
+ if(/^(halo|hai|hi|pagi|siang|sore|malam|assalamualaikum|makasih|terima kasih)\b/.test(m)&&!NLU.moneys(t).length)return'Halo! Mau catat transaksi atau cek keuangan?';
+ if(/\b(hapus|edit|ubah)\b.*\btransaksi\b/.test(m))return'Untuk transaksi yang sudah tersimpan, ubah atau hapus lewat menu Transaksi agar tidak salah pilih.';
+ if(isQ){const a=NLU.moneys(t);if(/\b(mampu|bisa)\b.*\bbeli\b/.test(t)&&a.length===1&&!a[0].amb){const S=stats(D),r=S.usable-a[0].n;return`Saldo tercatat ${rp(S.bal)}, cicilan bulanan ${rp(S.debtMonthly)}, estimasi dana tersedia ${rp(S.usable)}. Setelah membeli ${rp(a[0].n)}: ${rp(r)}. ${r<0?'Dananya belum cukup.':'Cukup menurut data tercatat, tapi sisakan untuk kebutuhan harian.'}`}}
+ else{const{items,skipped}=NLU.parse(q,learned()),good=items.filter(p=>!BLOCK[p.type]),bad=items.filter(p=>BLOCK[p.type]);
+  const info=[...new Set(bad.map(p=>BLOCK[p.type]))].map(x=>x+', jadi tidak saya catat.').join(' ');
+  if(good.length){pend=good;return(info?info+'\n':'')+review()}
+  if(info)return info;if(skipped.length)return'Itu terdengar seperti rencana atau pembatalan, jadi tidak saya catat.';
+  if(/\b(tambah|catat)\b.*\b(pengeluaran|pemasukan)\b/.test(t)){const inc=/pemasukan/.test(t);pend=[{type:inc?'income':'expense',cat:inc?'Pendapatan':'Lainnya',amount:null,date:NLU.dateOf(t)||today(),key:'',note:inc?'pemasukan':'pengeluaran'}];return review()}}
+ return answer2(t,t)||answer(t,D)}
 
 /* ---------- Penyimpanan riwayat chat (IndexedDB, store meta) ---------- */
 const saveChat=()=>DB.put('meta',{id:'chat',msgs:chat.slice(-60)}).catch(()=>{});
