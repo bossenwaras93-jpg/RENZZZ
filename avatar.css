@@ -5,3 +5,6 @@
 .av3d-view canvas{display:block;width:100%;height:100%}
 .av3d-msg{font-size:var(--fs-sm);color:var(--mut);text-align:center}
 .ai:has(#qi:focus) .av3d-view{height:18vh;height:18dvh}
+/* Latar lembut seperti studio VTuber; bagian bawah memudar sehingga potongan badan tidak terlihat kasar */
+.av3d-view{background:radial-gradient(ellipse 62% 78% at 50% 36%,rgba(141,162,255,.17),transparent 72%),radial-gradient(ellipse 90% 40% at 50% 108%,rgba(255,150,200,.10),transparent 70%),var(--s1)}
+.av3d-view canvas{-webkit-mask-image:linear-gradient(#000 84%,transparent);mask-image:linear-gradient(#000 84%,transparent);touch-action:pan-y}
