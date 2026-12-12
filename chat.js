@@ -1,6 +1,6 @@
 // RENZZ AI — asisten keuangan LOKAL (aturan + kata kunci, bukan LLM).
 // Semua jawaban dihitung dari data yang tersimpan (D). Jika data tidak ada, asisten berkata jujur, tidak mengarang.
-let pend=null,lastTx=null,lastSig={},busy=false,chat=[{a:1,t:'Halo, saya asisten lokal RENZZ AI. Jawaban saya **dihitung dari data di HP ini**. Tanya saja, atau catat transaksi lewat chat.'}];
+let cfm=null,redraw=false,pend=null,lastTx=null,lastSig={},busy=false,chat=[{a:1,t:'Halo, saya asisten lokal RENZZ AI. Jawaban saya **dihitung dari data di HP ini**. Tanya saja, atau catat transaksi lewat chat.'}];
 const GREET=chat[0].t;
 const HELP='Saya bisa:\n- **Mencatat** ("beli rokok 12 ribu", "gaji 1,5 juta", "nabung 200 ribu"). Setiap catatan saya konfirmasi dulu.\n- **Menjawab** soal saldo, pengeluaran bulan ini, kategori terbesar, kondisi keuangan, kemampuan menabung, dan cara berhemat.\n- **Menghitung** prediksi saldo dan simulasi menabung.\n\nSaya mesin lokal berbasis aturan, bukan LLM.';
 const QUICK=['Berapa pengeluaran saya bulan ini?','Kategori apa yang paling banyak menghabiskan uang?','Apakah kondisi keuangan saya sehat?','Berapa uang yang bisa saya tabung?','Bagaimana cara mengurangi pengeluaran?','Cukup sampai akhir bulan?','Prediksi 7 hari'];
@@ -90,13 +90,13 @@ function answer2(q,t){
   if(/sehat|kondisi keuangan|kesehatan keuangan|skor|keuangan saya (aman|bagus|baik)/.test(t)){
     const A=anData(30),H=health(S,A,30);if(H.score===undefined)return`Skor kesehatan keuangan belum bisa dihitung. ${H.why}`;
     return`Skor kesehatan keuangan 30 hari terakhir: **${H.score}/100** (${H.score>=75?'sehat':H.score>=50?'cukup':'perlu perhatian'}).\n${H.rows.map(r=>`- **${r[0]}** ${Math.round(r[1])}/100: ${r[2]}`).join('\n')}\n\nSkor adalah rata-rata komponen di atas, bukan nasihat keuangan profesional.`}
-  if(/(bisa|mampu|sanggup).*(tabung|menabung|nabung)|berapa.*(tabung|menabung)|(tabung|menabung).*berapa/.test(t)&&!(amounts(q).length>1)){
-    const A=anData(30);if(A.inc<=0)return'Belum ada pemasukan tercatat dalam 30 hari terakhir, jadi saya belum bisa menghitung kemampuan menabung. Catat pemasukan dulu.';
-    const left=A.inc-A.exp,g20=Math.round(A.inc*.2);
-    let s=`30 hari terakhir: pemasukan **${rp(A.inc)}**, pengeluaran **${rp(A.exp)}**, sisa **${rp(left)}**.`;
-    if(left>0)s+=`\nArtinya kamu bisa menabung hingga **${rp(left)}** per bulan jika pola ini berlanjut. Patokan umum 20% pemasukan = ${rp(g20)}${left>=g20?' (tercapai)':' (belum tercapai)'}.`;
-    else s+='\nPengeluaran melebihi pemasukan, jadi belum ada ruang menabung. Kurangi pengeluaran dulu.';
-    if(S.debtMonthly)s+=`\nCicilan aktif tercatat ${rp(S.debtMonthly)}/bulan; pastikan sudah termasuk dalam pengeluaran.`;return s}
+  if(/(bisa|mampu|sanggup|berapa|target|jumlah|total).*(tabung|menabung|nabung)|(tabung|menabung|tabungan).*(berapa|saya)/.test(t)&&amounts(q).length<2){
+    const A=anData(30),net=A.inc-A.exp,n=D.tx.filter(x=>x.type==='expense').length;
+    let s=`30 hari terakhir:\n- Arus kas bersih (pemasukan dikurangi pengeluaran tercatat): **${rp(net)}**\n- Saldo tersedia saat ini: **${rp(S.bal)}**\n- Tabungan yang benar-benar tercatat: **${rp(A.sav)}** (total ${rp(S.sav)})\n`;
+    if(S.span>=30&&n>=10&&A.inc>0)s+=`- Potensi tabungan (estimasi): sekitar **${rp(Math.max(0,net-S.debtMonthly))}**, dengan asumsi catatanmu lengkap dan cicilan belum termasuk pengeluaran.`;
+    else s+=`- Potensi tabungan: belum bisa dipastikan (riwayat ${S.span} hari, ${n} pengeluaran). Kebutuhan lain mungkin belum tercatat.`;
+    if(A.inc>0){const g=Math.round(A.inc*.2);s+=`\nTarget umum 20% pemasukan = ${rp(g)}. ${A.sav>=g?'Tercapai menurut catatan tabunganmu.':'Belum tercapai menurut catatan tabunganmu.'}`}
+    return s}
   if(/kurangi|mengurangi|hemat|irit|berhemat|menekan|tekan pengeluaran/.test(t)){
     if(!S.top.length)return'Belum ada pengeluaran bulan ini untuk dianalisis.';
     const [c,v]=S.top[0],tips=[`**${c}** adalah kategori terbesar (${rp(v)}, ${Math.round(v/S.mExp*100)}%). Memangkas 20% menghemat sekitar **${rp(Math.round(v*.2))}** per bulan.`];
@@ -106,9 +106,35 @@ function answer2(q,t){
     return`Berdasarkan pengeluaranmu bulan ini:\n${tips.map(x=>'- '+x).join('\n')}\n\nIni simulasi dari data tercatat, bukan jaminan hasil.`}
   return null}
 
+const DEL=/\b(hapus|hapuskan|hapusin|bersihkan|bersihin|kosongkan|kosongin|buang|clear|delete)\b/;
+const ask_=(text,run)=>{cfm={run};return text+'\nJawab "ya" untuk menghapus atau "batal".'};
+function delIntent(m){
+ if(!DEL.test(m))return null;
+ const all=/\b(semua|semuanya|seluruh)\b/.test(m),fin=/\b(data (keuangan|uang)|catatan (keuangan|uang))\b/.test(m),tx=/\btransaksi\b/.test(m),msg=/\b(pesan|chat|percakapan|obrolan|riwayat)\b/.test(m);
+ if(fin)return ask_(`Hapus SEMUA data keuangan: ${D.tx.length} transaksi, ${D.debts.length} utang, ${D.goals.length} target? Riwayat chat tidak ikut terhapus. Tidak bisa dibatalkan, backup dulu.`,wipeFinance);
+ if(tx&&all)return D.tx.length?ask_(`Hapus seluruh ${D.tx.length} transaksi? Saldo dan laporan akan berubah. Riwayat chat tidak ikut terhapus.`,()=>deleteTx(D.tx.slice())):'Tidak ada transaksi tersimpan.';
+ if(msg&&!tx){
+  if(/\bpesan\b/.test(m)&&!all){if(!/\b(tadi|terakhir|itu|ini)\b/.test(m))return'Mau hapus pesan terakhir atau semua pesan?';
+   let i=chat.length-2;while(i>=0&&chat[i].a)i--;if(i<0)return'Tidak ada pesan sebelumnya.';const x=chat[i],y=chat[i+1]&&chat[i+1].a?chat[i+1]:null;
+   return ask_(`Hapus pesan "${x.t.slice(0,60)}" beserta balasannya? Data keuangan tidak berubah.`,()=>{chat=chat.filter(z=>z!==x&&z!==y);redraw=true;return'Pesan dihapus.'})}
+  return ask_('Anda yakin ingin menghapus seluruh riwayat chat? Data transaksi dan saldo tidak ikut terhapus.',clearChat)}
+ if(pend)return null;
+ if(all)return'Mau hapus yang mana: semua chat, semua transaksi, atau semua data keuangan?';
+ const words=m.replace(DEL,'').replace(/\b(transaksi|yang|tadi|itu|ini|saya|dong|aja|terakhir|tersimpan)\b/g,'').trim().split(' ').filter(w=>w.length>2);
+ const hit=words.length?D.tx.filter(t=>words.every(w=>(t.note+' '+t.cat).toLowerCase().includes(w))):/\b(terakhir|tadi)\b/.test(m)?D.tx.slice(0,1):[];
+ if(!hit.length)return'Yang mana yang mau dihapus? Tulis mis. "hapus transaksi terakhir", "hapus transaksi rokok", atau "hapus chat".';
+ if(hit.length>1)return`Ada ${hit.length} transaksi yang cocok:\n${hit.slice(0,5).map(t=>`- ${t.note} (${t.date})`).join('\n')}\nSebutkan lebih spesifik, atau hapus lewat menu Transaksi.`;
+ return ask_(`Hapus transaksi "${hit[0].note}" ${rp(hit[0].amount)} (${hit[0].date})? Chat tidak ikut terhapus.`,()=>deleteTx(hit))}
+function clearChat(){chat=[{a:1,t:GREET}];pend=null;lastTx=null;redraw=true;return'Riwayat chat sudah dibersihkan. Data keuangan tidak berubah.'}
+async function deleteTx(list){try{await removeTx(list);await load()}catch(e){console.error(e);return'Gagal menghapus, data tidak berubah.'}
+ if(list.some(x=>D.tx.some(t=>t.id===x.id)))return'Penghapusan belum terkonfirmasi database. Cek menu Transaksi.';lastTx=null;return`${list.length} transaksi dihapus. Saldo sekarang ${rp(stats(D).bal)}.`}
+async function wipeFinance(){try{await DB.replaceAll({});await load()}catch(e){console.error(e);return'Gagal menghapus, data tidak berubah.'}pend=null;lastTx=null;return D.tx.length+D.debts.length+D.goals.length?'Penghapusan belum terkonfirmasi database.':'Semua data keuangan sudah dihapus. Riwayat chat tetap ada.'}
+
 async function converse(q,n){
  const t=NLU.normalize(q),m=norm(t);
  const yes=/^(ya|iya|y|ok|oke|simpan|betul|benar|lanjut|sip|gas)( (ya|aja|dong|simpan|semua|deh|betul|benar))*$/.test(m),no=/^(batal|batalkan|tidak|jangan|cancel)( (jadi|usah|disimpan|semua|aja|deh|dulu))*$/.test(m);
+ if(cfm){const c=cfm;cfm=null;if(/^(hapus|(ya|iya|y|ok|oke|betul|benar|lanjut)( (hapus|aja|dong|semua|semuanya))*)$/.test(m))return c.run();if(no||/^(tidak|jangan|batal)/.test(m))return'Penghapusan dibatalkan, tidak ada yang dihapus.'}
+ const del=delIntent(m);if(del)return del;
  const isQ=/\?|\b(berapa|kenapa|apakah|kapan|bagaimana|gimana|cukup|aman|mampu)\b/.test(t),base=(pend&&pend[0])||lastTx;
  if(base&&base.amount&&!NLU.moneys(t).length&&/(setiap|tiap) hari|sebulan|per bulan/.test(m)&&/kalau|jika|berapa/.test(m))return`Jika ${lbl(base)} terjadi setiap hari: ${rp(base.amount)} x 30 = ${rp(base.amount*30)} per bulan (simulasi 30 hari, bukan data tercatat).`;
  if(/\bsemua(nya)? (hapus|batal)|^(hapus|batalkan) semua/.test(m)&&pend){pend=null;return'Dibatalkan, tidak ada yang disimpan.'}
@@ -135,7 +161,7 @@ async function converse(q,n){
 /* ---------- Penyimpanan riwayat chat (IndexedDB, store meta) ---------- */
 const saveChat=()=>DB.put('meta',{id:'chat',msgs:chat.slice(-60),pend,pq:pend&&pend.q}).catch(()=>{});
 function initChat(){const m=META.find(x=>x.id==='chat');if(m&&Array.isArray(m.msgs)&&m.msgs.length)chat=m.msgs;if(m&&Array.isArray(m.pend)){pend=m.pend;pend.q=m.pq}}
-function resetChat(silent){chat=[{a:1,t:GREET}];pend=null;lastTx=null;if(!silent)saveChat();else DB.del('meta','chat').catch(()=>{})}
+function resetChat(silent){cfm=null;chat=[{a:1,t:GREET}];pend=null;lastTx=null;if(!silent)saveChat();else DB.del('meta','chat').catch(()=>{})}
 
 /* ---------- Tampilan ---------- */
 function md(t){const L=esc(t).split('\n');let o='',list=null;const close=()=>{if(list){o+='</'+list+'>';list=null}};
@@ -149,7 +175,7 @@ const msgHtml=m=>m.a?`<div class="mr"><div class="av">${I('ai')}</div><div class
 const typingHtml=`<div class="mr" id="typ"><div class="av">${I('ai')}</div><div class="m a"><span class="dots" aria-label="RENZZ AI sedang mengetik"><i></i><i></i><i></i></span></div></div>`;
 const welcome=()=>chat.length<=1;
 function chatHtml(){return chat.map(msgHtml).join('')+(welcome()?`<div class="sugg stag">${QUICK.slice(0,5).map(q=>`<button data-a="ask" data-q="${esc(q)}">${I('ai')}<span>${esc(q)}</span></button>`).join('')}</div>`:'')}
-const actionsHtml=()=>pend?`<div class="chips" id="pact" style="margin-bottom:8px"><button class="chip on" data-a="ask" data-q="ya">${I('check','sm')}Ya, simpan</button><button class="chip" data-a="ask" data-q="batal">Batal</button></div>`:'';
+const actionsHtml=()=>cfm?`<div class="chips" style="margin-bottom:8px"><button class="chip on" data-a="ask" data-q="ya">Ya, hapus</button><button class="chip" data-a="ask" data-q="batal">Batal</button></div>`:pend?`<div class="chips" id="pact" style="margin-bottom:8px"><button class="chip on" data-a="ask" data-q="ya">${I('check','sm')}Ya, simpan</button><button class="chip" data-a="ask" data-q="batal">Batal</button></div>`:'';
 views.ai=()=>`<div class="ai"><header class="page-h" style="margin-bottom:12px"><div class="ttl"><div class="t-cap">Asisten keuangan lokal</div><h1>RENZZ AI</h1></div><span class="pill warn offline-pill">${I('wifi-off','sm')}Offline</span><button class="ib" data-a="newChat" aria-label="Percakapan baru">${I('refresh')}</button></header>
 <div class="msgs" id="ch" role="log" aria-live="polite">${chatHtml()}</div>
 <div class="dock"><div id="pa">${actionsHtml()}</div>${welcome()?'':`<div class="chips" aria-label="Pertanyaan cepat">${QUICK.map(q=>`<button class="chip" data-a="ask" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}<form class="cmp" id="cf" autocomplete="off"><textarea id="qi" rows="1" maxlength="400" placeholder="Tanya atau catat transaksi…" aria-label="Pesan"></textarea><button class="send" type="submit" aria-label="Kirim" id="sb" disabled>${I('send')}</button></form></div></div>`;
@@ -168,6 +194,6 @@ async function ask(q){
   const t0=performance.now();let a;
   try{a=await converse(q,norm(q))}catch(e){console.error(e);a='Terjadi kesalahan: '+e.message+'. Tidak ada data yang berubah.'}
   const w=(RM()?0:520)-(performance.now()-t0);if(w>0)await sleep(w);
-  chat.push({a:1,t:a});saveChat();busy=false;
-  if($('#ch')){const ty=$('#typ');if(ty)ty.remove();$('#ch').insertAdjacentHTML('beforeend',msgHtml(chat[chat.length-1]));const pa=$('#pa');if(pa)pa.innerHTML=actionsHtml();if(wasWelcome){const d=document.querySelector('.dock');if(d&&!d.querySelector('.chips[aria-label]'))d.querySelector('#pa').insertAdjacentHTML('afterend',`<div class="chips" aria-label="Pertanyaan cepat">${QUICK.map(x=>`<button class="chip" data-a="ask" data-q="${esc(x)}">${esc(x)}</button>`).join('')}</div>`)}const ii=$('#qi');if(ii&&ii.value.trim()){const s2=$('#sb');if(s2)s2.disabled=false}bottom()}
+  chat.push({a:1,t:a});saveChat();const full=redraw;redraw=false;busy=false;
+  if($('#ch')){const ty=$('#typ');if(ty)ty.remove();if(full)$('#ch').innerHTML=chat.map(msgHtml).join('');else $('#ch').insertAdjacentHTML('beforeend',msgHtml(chat[chat.length-1]));const pa=$('#pa');if(pa)pa.innerHTML=actionsHtml();if(wasWelcome){const d=document.querySelector('.dock');if(d&&!d.querySelector('.chips[aria-label]'))d.querySelector('#pa').insertAdjacentHTML('afterend',`<div class="chips" aria-label="Pertanyaan cepat">${QUICK.map(x=>`<button class="chip" data-a="ask" data-q="${esc(x)}">${esc(x)}</button>`).join('')}</div>`)}const ii=$('#qi');if(ii&&ii.value.trim()){const s2=$('#sb');if(s2)s2.disabled=false}bottom()}
 }

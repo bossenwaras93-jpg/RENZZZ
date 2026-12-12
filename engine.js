@@ -21,8 +21,11 @@ S.daily=ex.filter(t=>t.date>=cut).reduce((s,t)=>s+t.amount,0)/span;S.span=span;
 S.daysLeft=new Date(now.getFullYear(),now.getMonth()+1,0).getDate()-now.getDate();
 S.top=Object.entries(S.byCat).sort((a,b)=>b[1]-a[1]);return S}
 function forecast(S,n){return{mid:S.bal-S.daily*n,low:S.bal-S.daily*1.3*n,high:S.bal-S.daily*.7*n}}
+// Hapus transaksi sekaligus mengembalikan sisa utang / dana target terkait
+async function removeTx(list){const debts={},goals={};for(const t of list){const d=t.cat==='Cicilan'&&D.debts.find(x=>t.note==='Bayar utang '+x.name);if(d){const c=debts[d.id]||(debts[d.id]={...d});c.paid=Math.max(0,c.paid-t.amount)}const g=t.type==='saving'&&D.goals.find(x=>t.note==='Target: '+x.name);if(g){const c=goals[g.id]||(goals[g.id]={...g});c.saved=Math.max(0,c.saved-t.amount)}}
+await DB.batch([...Object.values(debts).map(x=>['debts',x]),...Object.values(goals).map(x=>['goals',x])],list.map(t=>['tx',t.id]))}
 function answer(q,D){const S=stats(D),t=q.toLowerCase(),a=amounts(q);
-if(!D.tx.length&&!/utang|hutang/.test(t)&&!(/nabung|menabung/.test(t)&&a.length>1))return'Belum ada transaksi tersimpan, jadi saya belum bisa menganalisis. Catat dulu di menu Transaksi.';
+if(!D.tx.length&&/saldo|uang|pengeluaran|pemasukan|cukup|prediksi|boros|habis/.test(t)&&!/utang|hutang/.test(t)&&!(/nabung|menabung/.test(t)&&a.length>1))return'Belum ada transaksi tersimpan, jadi saya belum bisa menganalisis. Catat dulu di menu Transaksi.';
 if(/nabung|menabung/.test(t)&&a.length>=2){const m=Math.min(...a),g=Math.max(...a),n=Math.ceil(g/m);return`Menabung ${rp(m)}/bulan menuju ${rp(g)} butuh ${n} bulan (~${(n/12).toFixed(1)} tahun), dengan asumsi setoran tetap dan tanpa bunga.`}
 if(/cukup|akhir bulan|sampai gajian|prediksi|forecast|ke depan/.test(t)&&S.span<7)return`Saldo tercatat ${rp(S.bal)}. Data baru ${S.span} hari, belum cukup untuk prediksi (minimal 7 hari).`;
 if(/cukup|akhir bulan|sampai gajian/.test(t)){const need=S.daily*S.daysLeft,f=S.bal-need;return`Saldo: ${rp(S.bal)}. Rata-rata pengeluaran ${rp(S.daily)}/hari (dari ${S.span} hari data) x ${S.daysLeft} hari tersisa = ${rp(need)}.\nPerkiraan sisa akhir bulan: ${rp(f)} (kisaran ${rp(forecast(S,S.daysLeft).low)} s.d. ${rp(forecast(S,S.daysLeft).high)}). ${f>=0?'Kemungkinan cukup, selama pola belanja tidak berubah.':'Berpotensi kurang; pertimbangkan menekan pengeluaran harian.'}\nIni perkiraan, belum menghitung pemasukan yang belum dicatat.`}
@@ -31,4 +34,4 @@ if(/utang|hutang/.test(t))return S.debt?`Total sisa utang ${rp(S.debt)}, cicilan
 if(/bulan lalu|dibanding|banding/.test(t)){if(!S.pExp)return'Belum ada data pengeluaran bulan lalu.';const d=S.mExp-S.pExp;return`Pengeluaran bulan ini ${rp(S.mExp)} vs bulan lalu ${rp(S.pExp)} (${d>=0?'naik':'turun'} ${rp(Math.abs(d))}).`}
 if(/prediksi|forecast|\d+ hari|ke depan/.test(t)){const n=+(t.match(/(\d+) hari/)||[0,30])[1],f=forecast(S,n);return`Perkiraan saldo ${n} hari lagi: ${rp(f.mid)} (kisaran ${rp(f.low)} s.d. ${rp(f.high)}), tanpa pemasukan baru.`}
 if(/saldo|sisa uang|uang saya/.test(t))return`Saldo ${rp(S.bal)}. Setelah cicilan bulanan: ${rp(S.usable)}. Tabungan terkumpul ${rp(S.sav)}.`;
-return'Maaf, saya belum paham. Saya mesin lokal berbasis kata kunci, bukan LLM. Coba: "saldo saya?", "cukup sampai akhir bulan?", "kenapa uang habis?", "nabung 500 ribu kapan 10 juta?", "prediksi 7 hari", "banding bulan lalu", "utang".'}
+return'Saya belum paham maksudmu. Mau mencatat transaksi, bertanya soal keuangan, atau menghapus sesuatu (chat atau transaksi)?'}

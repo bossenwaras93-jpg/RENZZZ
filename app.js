@@ -95,7 +95,7 @@ function formSheet({title,fields,submit='Simpan',note,onSubmit}){
 
 /* ---------- Transaksi ---------- */
 async function saveTx(o){const amount=Math.round(o.amount);if(!(amount>0))return null;const cat=o.cat||'Lainnya',rec={id:o.id||uid(),ts:o.ts||Date.now(),date:o.date||today(),amount,type:o.type,cat,note:(o.note||'').trim()||cat};await DB.put('tx',rec);await refresh();return rec}
-async function delTx(id){const t=D.tx.find(x=>x.id===id);if(!t)return;await DB.del('tx',id);await refresh();toast('Transaksi dihapus',async()=>{await DB.put('tx',t);refresh()},'Urungkan')}
+async function delTx(id){const t=D.tx.find(x=>x.id===id);if(!t)return;const debts=D.debts.map(x=>({...x})),goals=D.goals.map(x=>({...x}));await removeTx([t]);await refresh();toast('Transaksi dihapus',async()=>{const d=debts.find(x=>t.note==='Bayar utang '+x.name),g=goals.find(x=>t.note==='Target: '+x.name);await DB.putAll([['tx',t],...(d?[['debts',d]]:[]),...(g?[['goals',g]]:[])]);refresh()},'Urungkan')}
 
 /* ---------- Utang (logika sama seperti versi lama; pembayaran tetap mencatat transaksi Cicilan) ---------- */
 const debtHist=d=>D.tx.filter(t=>t.cat==='Cicilan'&&t.note==='Bayar utang '+d.name);
