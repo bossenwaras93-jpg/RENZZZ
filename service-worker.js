@@ -1,5 +1,5 @@
 // Offline-first: semua aset aplikasi di-cache saat install. Naikkan V setiap ada perubahan file.
-const V='renzz-v10',F=['./','index.html','style.css','analytics.css','db.js','engine.js','nlu.js','app.js','ui.js','chat.js','avatar.js','avatar-scene.js','avatar.css','analytics.js','manifest.json','icon.svg','icon-192.png','icon-512.png','icon-maskable-512.png'];
+const V='renzz-v11',F=['./','index.html','style.css','analytics.css','db.js','engine.js','nlu.js','app.js','ui.js','chat.js','avatar.js','avatar-scene.js','avatar.css','analytics.js','manifest.json','icon.svg','icon-192.png','icon-512.png','icon-maskable-512.png'];
 // Model & library 3D: cache terpisah, tidak diunduh ulang (ganti nama file bila model diganti)
 const AV='renzz-avatar-1';
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(F)).then(()=>self.skipWaiting())));
